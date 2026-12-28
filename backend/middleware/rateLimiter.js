@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { JWT_SECRET } = require('../config/secrets');
 
 /**
  * Composite key generator combining client IP and targeted account identifier.
@@ -156,7 +157,7 @@ const emailCodeLimiter = rateLimit({
     try {
       const raw = req.body?.pendingToken || req.headers['x-pending-token'];
       if (raw && typeof raw === 'string') {
-        const decoded = jwt.decode(raw.trim());
+        const decoded = jwt.verify(raw.trim(), JWT_SECRET + ':email-verify', { algorithms: ['HS256'] });
         if (decoded?.sid) studentId = String(decoded.sid);
       }
     } catch (e) {}
@@ -171,7 +172,17 @@ const emailCodeLimiter = rateLimit({
   }
 });
 
+const forgotRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: makeCompositeKey,
+  message: { success: false, message: 'Too many password reset attempts. Please try again after 15 minutes.' }
+});
+
 module.exports = {
+  forgotRequestLimiter,
   emailCodeLimiter,
   loginLimiter,
   verifyEligibilityLimiter,

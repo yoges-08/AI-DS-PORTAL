@@ -262,6 +262,15 @@ const registerStudent = async (req, res) => {
       }
     }
 
+    // Register number + DOB alone is not proof of identity
+    if (!String(whitelistEntry.email || '').trim() && !whitelistEntry.claim_code_hash) {
+      await conn.rollback();
+      return res.status(403).json({
+        success: false,
+        message: 'Your record has no registered email yet. Please contact the department.'
+      });
+    }
+
     // SEC-HIGH-01: Enforce pre-registered whitelist email binding if defined
     if (whitelistEntry.email && String(whitelistEntry.email).trim()) {
       const authorizedEmail = String(whitelistEntry.email).trim().toLowerCase();
@@ -344,10 +353,10 @@ const registerStudent = async (req, res) => {
     );
     const newStudentId = insertResult.insertId;
 
-    // 6. Mark whitelist entry as claimed and sync registered email
+    // 6. Mark whitelist entry as claimed (preserve department-entered email)
     await conn.query(
-      'UPDATE student_whitelist SET is_claimed = 1, claimed_student_id = ?, email = ? WHERE id = ?',
-      [newStudentId, cleanEmail, whitelistEntry.id]
+      'UPDATE student_whitelist SET is_claimed = 1, claimed_student_id = ? WHERE id = ?',
+      [newStudentId, whitelistEntry.id]
     );
 
     await conn.commit();
@@ -1142,9 +1151,8 @@ const changePendingEmail = async (req, res) => {
       });
     }
 
-    // Update email on student record and sync to claimed whitelist record only after code generation succeeds
+    // Update email on student record only after code generation succeeds (preserve department whitelist email)
     await pool.query('UPDATE students SET email = ? WHERE id = ?', [cleanEmail, studentId]);
-    await pool.query('UPDATE student_whitelist SET email = ? WHERE claimed_student_id = ?', [cleanEmail, studentId]);
 
     // Send email E1 synchronously
     const tpl = verificationCode({ name: student.name, code: issueRes.code, validMinutes: 10 });
@@ -1200,8 +1208,7 @@ const requestPasswordReset = async (req, res) => {
 
     // Rate limiting: 5 attempts per 15 minutes per register number
     const lockKey = `forgot:reg:${cleanReg}`;
-    const lockout = await isLocked(lockKey, 5, 15 * 60 * 1000);
-    if (lockout && lockout.locked) {
+    if (await isLocked(lockKey)) {
       return res.status(429).json({
         success: false,
         message: 'Too many password reset attempts for this Register Number. Please try again after 15 minutes.'
@@ -1391,15 +1398,6 @@ const resetPasswordWithToken = async (req, res) => {
       });
     }
 
-    // Verify and consume one-time reset token from database
-    const tokenValid = await verifyResetToken(decoded.studentId, decoded.resetToken);
-    if (!tokenValid.valid) {
-      return res.status(401).json({
-        success: false,
-        message: tokenValid.message || 'Password reset authorization has already been used or has expired.'
-      });
-    }
-
     // Fetch student particulars for password policy checks
     const [students] = await pool.query(
       'SELECT id, name, register_no, dob, email, password FROM students WHERE id = ?',
@@ -1428,6 +1426,15 @@ const resetPasswordWithToken = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'New password cannot be the same as your previous password.'
+      });
+    }
+
+    // Verify and consume one-time reset token from database
+    const tokenValid = await verifyResetToken(decoded.studentId, decoded.resetToken);
+    if (!tokenValid.valid) {
+      return res.status(401).json({
+        success: false,
+        message: tokenValid.message || 'Password reset authorization has already been used or has expired.'
       });
     }
 

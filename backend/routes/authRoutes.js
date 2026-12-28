@@ -19,7 +19,8 @@ const {
   loginLimiter,
   verifyEligibilityLimiter,
   registerLimiter,
-  emailCodeLimiter
+  emailCodeLimiter,
+  forgotRequestLimiter
 } = require('../middleware/rateLimiter');
 const { authenticateToken } = require('../middleware/authMiddleware');
 
@@ -36,7 +37,7 @@ router.get('/me', authenticateToken, getCurrentUser);
 router.post('/change-password', authenticateToken, changePassword);
 
 // Self-service Password Reset endpoints
-router.post('/forgot-password/request', emailCodeLimiter, requestPasswordReset);
+router.post('/forgot-password/request', forgotRequestLimiter, requestPasswordReset);
 router.post('/forgot-password/verify-code', emailCodeLimiter, verifyPasswordResetCode);
 router.post('/forgot-password/reset', emailCodeLimiter, resetPasswordWithToken);
 
